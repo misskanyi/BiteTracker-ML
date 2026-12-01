@@ -116,9 +116,11 @@ Each school's first 14 rows (without a full lag history) are dropped.
 
 The project was designed for use with anonymised historical school-feeding data that Food4Education provided for academic research. That dataset is **not committed to this repository**. `src/google_sheet_loader.py` reads it live from its Google Sheets link (set `BITETRACKER_GOOGLE_SHEET_URL` in `.env`; the sheet must be shared as *Anyone with the link → Viewer*) and maps it onto the schema above. The prediction target is `daily_unique_students_tapped`. Weather, cost and exam/event fields are not in the sheet and are held constant.
 
-The current sheet gives **722 usable school-day records for 5 schools, 24 January to 3 November 2025** (after each school's first 14 rows are dropped for the lag window). The processed copy is written to `data/processed/`, which is git-ignored.
+The current sheet has **2,552 school-day records for 5 schools, 23 January 2023 to 3 November 2025**. Dropping each school's first 14 rows (no full lag history) leaves **2,482 usable rows**: **1,982 training rows** (10 February 2023 to 29 April 2025) and **500 test rows** (30 April to 3 November 2025). The processed copy is written to `data/processed/`, which is git-ignored.
 
-**Integration status:** the Google Sheet is integrated and is the source of the reported results. `data/raw/*` is git-ignored. The web application's data label is derived from the active model metadata and dataset path (`services/status_service.py`), so pages switch from **SYNTHETIC DEVELOPMENT DATA** only when a model trained on non-synthetic data is active. A 2025 Kenyan primary-school calendar (terms, half-terms, holidays) is prepared in `services/calendar_service.py` for the real-data pipeline; it is not used by the current synthetic model.
+> **Data provenance.** Only the **792 rows from 2025 are observed** Food4Education records. The **1,760 rows for 2023 and 2024 are synthetic**, generated from 2025 per-school demand profiles (the `record_origin` column of the provenance copy of the sheet marks each row). The training period therefore holds 1,690 synthetic and 292 observed rows; **all 500 test rows are observed 2025 data**. Because the synthetic rows were built from 2025 profiles, information from the test period may have reached the training data. Read the results below with this in mind.
+
+**Integration status:** the Google Sheet is integrated and is the source of the reported results. `data/raw/*` is git-ignored. The web application's data label is derived from the active model metadata and dataset path (`services/status_service.py`), so pages switch from **SYNTHETIC DEVELOPMENT DATA** only when a model trained on non-synthetic data is active. The Kenyan national school calendar for 2023–2026 (terms, half-terms, holidays, with sources) is in `data/external/calendar/kenya_basic_education_calendar_2023_2026.csv`. The application uses it only to decide which dates are school days and to ask for confirmation before forecasting days when schools are likely closed; it is **not** a model feature.
 
 ## Machine Learning
 
@@ -156,28 +158,28 @@ Linear Regression is a candidate ML model. It is **not** the naive forecasting b
 
 ### Selected model (FOOD4EDUCATION RESEARCH RESULTS)
 
-In the most recent local run on the Food4Education Google Sheet, the validation ranking was (TimeSeriesSplit, training period only):
+The saved model (trained 26 October 2026 on the 2,552-row sheet) was selected by validation MAE (TimeSeriesSplit, 5 folds, training period only):
 
-| Model | Validation MAE | Selection rank |
+| Model | Validation MAE (± fold std) | Selection rank |
 |---|---|---|
-| XGBoost (tuned) | 75.92 | 1 |
-| Linear Regression | 78.49 | 2 |
-| Random Forest (tuned) | 79.23 | 3 |
-| Decision Tree (tuned) | 82.86 | 4 |
+| Random Forest (tuned) | 105.30 ± 9.77 | 1 |
+| XGBoost (tuned) | 106.62 ± 6.74 | 2 |
+| Linear Regression | 109.43 ± 9.41 | 3 |
+| Decision Tree (tuned) | 111.51 ± 7.05 | 4 |
 
-`models/final_best_model_metadata.json` therefore records **tuned XGBoost** as the selected model. Its single evaluation on the test period, next to the naive baselines:
+`models/final_best_model_metadata.json` therefore records **tuned Random Forest** as the selected model. Its single evaluation on the test period (500 observed rows; 23 test targets capped by the training-period outlier fences), next to the naive baselines:
 
 | Method | Type | Test MAE | Test RMSE | Test R² |
 |---|---|---|---|---|
-| Persistence / Last Observation | Naive baseline | 39.07 | 69.10 | 0.994 |
-| 7-Day Historical Mean | Naive baseline | 58.10 | 119.79 | 0.981 |
-| XGBoost (selected) | ML model | 51.64 | 88.80 | 0.989 |
+| Persistence / Last Observation | Naive baseline | 65.50 | 126.81 | 0.979 |
+| 7-Day Historical Mean | Naive baseline | 83.32 | 162.12 | 0.965 |
+| Random Forest (selected) | ML model | 83.32 | 136.18 | 0.976 |
 
-**The selected model does not beat the persistence baseline**: its test MAE is 12.57 meals (32.2%) worse than simply repeating each school's previous day. It beats the 7-day mean by 6.46 meals (11.1%). None of the four ML candidates beat persistence on the test period (best: Random Forest, test MAE 49.54; see `reports/metrics/model_comparison.csv`). The top three models are within one fold standard deviation of each other on validation MAE (XGBoost 75.92 ± 13.49, Linear Regression 78.49 ± 13.26, Random Forest 79.23 ± 18.57), so the ranking is fragile. R² is above 0.98 for every method, including persistence, so it does not separate the models; compare MAE instead.
+**The selected model does not beat the persistence baseline**: its test MAE is 17.82 meals (27.2%) worse than simply repeating each school's previous day. Its MAE equals the 7-day mean's to two decimals (83.32 vs 83.32; the unrounded values differ by 0.003), although its RMSE is 25.95 lower. None of the four ML candidates beat persistence on the test period (best test MAE: Linear Regression, 80.11; see `reports/metrics/model_comparison.csv`). The top three models are within one fold standard deviation of each other on validation MAE, so the ranking is fragile. R² is above 0.96 for every method, including persistence, so it does not separate the models; compare MAE instead.
 
-Train period: 2025-01-24 to 2025-09-09 (574 rows). Test period: 2025-09-10 to 2025-11-03 (148 rows). The split never puts the same date in both periods.
+Train period: 2023-02-10 to 2025-04-29 (1,982 rows). Test period: 2025-04-30 to 2025-11-03 (500 rows). The split never puts the same date in both periods.
 
-> These are **FOOD4EDUCATION RESEARCH RESULTS** from a small dataset (5 schools, under a year), using only lag, rolling-average, month and weekday features (the sheet has no weather, cost, attendance or exam/event fields). `models/` and `reports/metrics/` are git-ignored, so a fresh clone has no trained model. Without the sheet link the pipeline trains on the synthetic dataset and produces different numbers (see [Running the Machine-Learning Pipeline](#running-the-machine-learning-pipeline)).
+> These are **FOOD4EDUCATION RESEARCH RESULTS** from 5 schools, with a training period that is mostly synthetic (see *Data provenance* above), using only lag, rolling-average, month and weekday features (the sheet has no weather, cost, attendance or exam/event fields). `models/` and `reports/metrics/` are git-ignored, so a fresh clone has no trained model. Without the sheet link the pipeline trains on the synthetic dataset and produces different numbers (see [Running the Machine-Learning Pipeline](#running-the-machine-learning-pipeline)).
 
 ## Forecasting
 
@@ -443,7 +445,7 @@ Open `http://127.0.0.1:8000/` and log in with the superuser account. To let a no
 | `BITETRACKER_DATA_PATH` | environment / `.env` | Path to a different input CSV with the same schema for the training pipeline. Defaults to `data/sample/synthetic_school_meals.csv`. |
 | `RANDOM_SEED` | environment / `.env` | Seed used for reproducibility (default `42`) |
 
-Never commit `.env`; it is listed in `.gitignore`. The app does not call any weather or other external API; weather values come from the dataset or from user input.
+Never commit `.env`; it is listed in `.gitignore`. The only weather service the app calls is Open-Meteo, for the morning heavy-rain advisory on forecast results (schools with a configured location only). That advisory is display-only and never a model input.
 
 ## Running the Machine-Learning Pipeline
 
@@ -645,11 +647,21 @@ Each run, on Ubuntu with Python 3.11:
 3. Runs `python manage.py check` and `python manage.py makemigrations --check --dry-run`.
 4. Runs the test suite with `pytest -q`. Because the pipeline has just produced a trained model, the tests that use it run instead of being skipped.
 
-The run fails if the dependencies cannot be installed, if any pipeline stage or check fails, or if any test fails. CI does not deploy anything.
+The run fails if the dependencies cannot be installed, if any pipeline stage or check fails, or if any test fails. The CI workflow itself does not deploy; deployment is a separate workflow, described next.
 
 ## Deployment
 
-**BiteTracker is not deployed.** There is no live URL. The project is prepared for hosting:
+BiteTracker is deployed to an **AWS EC2** instance by the **Deploy** workflow (`.github/workflows/deploy.yml`). The release tagged `v1.0.0` (commit `dcef8fb`, the merge of PR #12) was deployed on 26 November 2026; both its "Tests before deploy" and "Deploy to EC2" jobs succeeded.
+
+How the Deploy workflow works, on every push to `main` (or a manual run):
+
+1. **Tests before deploy:** the same checks and test suite as CI, with any synthetic model the tests need trained into a temporary folder and never shipped.
+2. **Deploy to EC2** (only when the repository variable `DEPLOY_ENABLED` is `true`): the tracked code is packaged with `git archive`, so no models, data or databases can be included. The package is uploaded to a private S3 bucket using short-lived AWS credentials from GitHub OIDC (no stored AWS keys), and the instance runs `deploy/scripts/deploy.sh` through AWS Systems Manager (no SSH).
+3. **On the server**, `deploy.sh` backs up the state directory, runs `collectstatic` and `migrate`, switches to the new release, checks `/health/` and rolls back automatically if the check fails.
+
+The live setup is Nginx in front of Gunicorn under systemd, with SQLite, uploads, the trained model and the processed data in a persistent state directory (`BITETRACKER_STATE_DIR`) that deployments never replace. The production model and data are installed on the server separately (`deploy/scripts/install-artifacts.sh`) and never come from git or CI. Configuration (secret key, allowed hosts, email, Google sign-in) comes from an environment file on the server, never from the repository.
+
+The application is built for this kind of hosting:
 
 - settings come from environment variables, and startup fails without a secret key and allowed hosts when `DJANGO_DEBUG=False`;
 - secure cookies are on by default outside debug mode, with HTTPS redirect, HSTS and proxy headers available as settings;
@@ -657,7 +669,7 @@ The run fails if the dependencies cannot be installed, if any pipeline stage or 
 - `bitetracker_web/wsgi.py` (e.g. `gunicorn bitetracker_web.wsgi:application`) and `bitetracker_web/asgi.py` are provided;
 - custom 403/404/500 pages never show error details.
 
-An AWS EC2 deployment (Nginx, Gunicorn, systemd, SQLite in a persistent state directory, GitHub Actions → S3 → Systems Manager) is prepared in [`deploy/`](deploy/README.md). The trained model and processed data are copied to the server separately and never come from git or CI.
+Step-by-step server setup (bootstrap, model installation, first deploy, HTTPS, day-to-day operations) is in [`deploy/README.md`](deploy/README.md).
 
 ## Privacy and Data Use
 
@@ -670,9 +682,9 @@ An AWS EC2 deployment (Nginx, Gunicorn, systemd, SQLite in a persistent state di
 
 ## Limitations
 
-- **ML does not yet beat persistence.** On the Food4Education test period no ML model beats the persistence baseline (repeat the previous day). The dataset is small (5 schools, 722 usable rows, January–November 2025) and lacks weather, cost and exam/event fields.
+- **ML does not yet beat persistence.** On the Food4Education test period no ML model beats the persistence baseline (repeat the previous day). The dataset covers 5 schools (2,482 usable rows), but only the 2025 rows are observed; the 2023–2024 rows are synthetic. It lacks weather, cost and exam/event fields.
 - **Forecast origin.** Forecasts start after the last recorded date (3 November 2025 for the Food4Education sheet), not today.
-- **Small dataset.** Five Food4Education schools over less than one school year.
+- **Small dataset.** Five Food4Education schools with under one year of observed data (2025); the earlier years are synthetic.
 - **Test-period capping.** Imputation and IQR outlier statistics are fitted on the training period only, but they are then applied to every row, so test-period `meals_served` values outside the training-period fences are capped before evaluation. The pipeline logs how many.
 - **Missing real-data inputs.** The Food4Education sheet has no weather, cost, attendance or exam/event fields, so the model uses only past demand, month and weekday. (On synthetic data, training uses observed weather as if it were a perfect forecast.)
 - **Compounding error.** Multi-day forecasts are recursive: each predicted day feeds the next day's lag and rolling features.

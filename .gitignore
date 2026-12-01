@@ -258,6 +258,7 @@ media/
 .env.*
 !.env.example
 secrets.toml
+secrets.json
 *.pem
 *.key
 *.p12
